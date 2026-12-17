@@ -136,9 +136,7 @@ Diagnostic instrumentation is maintained as a separate commit.
 
 ### CI verification
 
-GitHub Actions Workflow #1 passed on the earlier project baseline.
-
-CI verification of the layered firmware revision remains pending until the branch is pushed to GitHub.
+GitHub Actions Sensor Validation CI #7 passed successfully on the layered firmware branch at commit 36e5a9f, with an execution time of 14 seconds.
 
 ## Limitations
 

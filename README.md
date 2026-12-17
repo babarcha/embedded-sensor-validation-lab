@@ -348,7 +348,7 @@ Latest local regression results:
 | Simulator execution time | 0.02 seconds |
 | HIL execution time | 14.30 seconds |
 
-GitHub Actions CI passed on the earlier project baseline. CI verification of the layered firmware revision is pending remote deployment.
+GitHub Actions Sensor Validation CI #7 passed successfully on the layered firmware branch at commit 36e5a9f, with an execution time of 14 seconds.
 
 See `docs/VERIFICATION_MATRIX.md` for the requirements-to-test mapping.
 
