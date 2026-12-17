@@ -1,12 +1,14 @@
-
 #include "bmp280.h"
 #include "driver/i2c.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
+#include "esp_log.h"
 #include <string.h>
 
 #define PORT I2C_NUM_0
 #define TIMEOUT pdMS_TO_TICKS(100)
+
+static const char *TAG = "BMP280";
 
 /* Read n bytes starting at a BMP280 register. */
 static esp_err_t rd(
@@ -36,12 +38,17 @@ static uint16_t u16(const uint8_t *p)
 
 esp_err_t bmp280_init(bmp280_t *d)
 {
+    ESP_LOGI(TAG, "Starting BMP280 initialization");
+
     if (!d)
+    {
+        ESP_LOGE(TAG, "NULL driver context");
         return ESP_ERR_INVALID_ARG;
+    }
 
     memset(d, 0, sizeof(*d));
 
-    /* Configure ESP32 I2C master on GPIO21/GPIO22 at 100 kHz. */
+    /* Stage 1: Configure I2C peripheral. */
     i2c_config_t cfg = {
         .mode = I2C_MODE_MASTER,
         .sda_io_num = 21,
@@ -51,35 +58,81 @@ esp_err_t bmp280_init(bmp280_t *d)
         .master.clk_speed = 100000};
 
     esp_err_t e = i2c_param_config(PORT, &cfg);
+
     if (e != ESP_OK)
+    {
+        ESP_LOGE(TAG, "I2C configuration failed: %s",
+                 esp_err_to_name(e));
         return e;
+    }
 
-    /* Accept an I2C driver that is already installed. */
+    ESP_LOGI(TAG, "I2C configuration successful");
+
+    /* Stage 2: Install I2C driver. */
     e = i2c_driver_install(PORT, cfg.mode, 0, 0, 0);
-    if (e != ESP_OK && e != ESP_ERR_INVALID_STATE)
-        return e;
 
-    /* Probe both addresses and verify the BMP280 chip ID. */
+    if (e != ESP_OK && e != ESP_ERR_INVALID_STATE)
+    {
+        ESP_LOGE(TAG, "I2C driver installation failed: %s",
+                 esp_err_to_name(e));
+        return e;
+    }
+
+    ESP_LOGI(TAG, "I2C driver status: %s",
+             esp_err_to_name(e));
+
+    /* Stages 3 and 4: Probe addresses and verify chip ID. */
     uint8_t id = 0;
 
     for (uint8_t a = 0x76; a <= 0x77; a++)
     {
-        if (rd(a, 0xD0, &id, 1) == ESP_OK && id == 0x58)
+        id = 0;
+
+        ESP_LOGI(TAG, "Probing address 0x%02X",
+                 (unsigned)a);
+
+        e = rd(a, 0xD0, &id, 1);
+
+        if (e != ESP_OK)
+        {
+            ESP_LOGW(TAG, "Address 0x%02X read failed: %s",
+                     (unsigned)a, esp_err_to_name(e));
+            continue;
+        }
+
+        ESP_LOGI(TAG, "Address 0x%02X returned chip ID 0x%02X",
+                 (unsigned)a, (unsigned)id);
+
+        if (id == 0x58)
         {
             d->addr = a;
             break;
         }
+
+        ESP_LOGW(TAG, "Unexpected chip ID: 0x%02X",
+                 (unsigned)id);
     }
 
     if (!d->addr)
+    {
+        ESP_LOGE(TAG, "BMP280 not found at 0x76 or 0x77");
         return ESP_ERR_NOT_FOUND;
+    }
 
-    /* Read 24 bytes of factory calibration coefficients. */
+    ESP_LOGI(TAG, "BMP280 detected at 0x%02X",
+             (unsigned)d->addr);
+
+    /* Stage 5: Read calibration coefficients. */
     uint8_t c[24];
 
     e = rd(d->addr, 0x88, c, sizeof(c));
+
     if (e != ESP_OK)
+    {
+        ESP_LOGE(TAG, "Calibration read failed: %s",
+                 esp_err_to_name(e));
         return e;
+    }
 
     d->t1 = u16(c);
     d->t2 = (int16_t)u16(c + 2);
@@ -95,17 +148,41 @@ esp_err_t bmp280_init(bmp280_t *d)
     d->p8 = (int16_t)u16(c + 20);
     d->p9 = (int16_t)u16(c + 22);
 
-    /* Reject invalid primary calibration coefficients. */
+    /* Stage 6: Validate calibration coefficients. */
+    ESP_LOGI(TAG, "Calibration: t1=%u, p1=%u",
+             (unsigned)d->t1, (unsigned)d->p1);
+
     if (!d->t1 || !d->p1)
+    {
+        ESP_LOGE(TAG, "Invalid calibration coefficients");
         return ESP_ERR_INVALID_RESPONSE;
+    }
 
-    /* Temperature/pressure oversampling x1; normal mode. */
+    /* Stage 7: Configure measurement mode. */
     e = wr(d->addr, 0xF4, 0x27);
-    if (e != ESP_OK)
-        return e;
 
-    /* Standby 1000 ms; filter disabled. */
-    return wr(d->addr, 0xF5, 0xA0);
+    if (e != ESP_OK)
+    {
+        ESP_LOGE(TAG, "CTRL_MEAS write failed: %s",
+                 esp_err_to_name(e));
+        return e;
+    }
+
+    ESP_LOGI(TAG, "Measurement mode configured");
+
+    /* Stage 8: Configure standby and filtering. */
+    e = wr(d->addr, 0xF5, 0xA0);
+
+    if (e != ESP_OK)
+    {
+        ESP_LOGE(TAG, "CONFIG write failed: %s",
+                 esp_err_to_name(e));
+        return e;
+    }
+
+    ESP_LOGI(TAG, "BMP280 initialization successful");
+
+    return ESP_OK;
 }
 
 esp_err_t bmp280_read(bmp280_t *d, int32_t *t, uint32_t *p)
